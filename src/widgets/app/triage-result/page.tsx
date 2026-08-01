@@ -41,17 +41,26 @@ export default function TriageResultWidget() {
   const factors = data?.escalationFactors ?? [];
 
   return (
-    <div style={{ padding: 20, borderRadius: 20, background: bg, color: text, border: `1px solid ${border}`, fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+    <div
+      role="region"
+      aria-label="Medical Triage Assessment Result"
+      aria-live="polite"
+      style={{ padding: 20, borderRadius: 20, background: bg, color: text, border: `1px solid ${border}`, fontFamily: 'system-ui, -apple-system, sans-serif' }}
+    >
 
       {/* Header */}
-      <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 16 }}>🩺 TRIAGE RESULT</div>
+      <h2 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 16px 0' }}>🩺 TRIAGE RESULT</h2>
 
       {/* Urgency Badge — hero element */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
-        padding: '20px 24px', borderRadius: 16, marginBottom: 18,
-        background: t.bg, boxShadow: `0 0 24px ${t.glow}`,
-      }}>
+      <div
+        role="alert"
+        aria-label={`Triage Urgency Category: ${t.label}`}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
+          padding: '20px 24px', borderRadius: 16, marginBottom: 18,
+          background: t.bg, boxShadow: `0 0 24px ${t.glow}`,
+        }}
+      >
         <span style={{ fontSize: 32 }}>{t.emoji}</span>
         <div>
           <div style={{ fontSize: 22, fontWeight: 800, color: t.text, letterSpacing: '0.04em' }}>{t.label}</div>

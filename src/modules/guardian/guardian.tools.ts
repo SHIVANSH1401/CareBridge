@@ -1,14 +1,16 @@
 import { ToolDecorator as Tool, Widget, z, ExecutionContext, Injectable } from '@nitrostack/core';
-import { DEMO_PATIENT_BASELINE, DEMO_PATIENT_CURRENT } from '../../data/patient_dataset.js';
+import { PatientRepository } from '../../data/patient.repository.js';
 import { GuardianDeviationAnalysis } from './guardian.types.js';
 
 /**
  * Guardian AI Tools Provider
  * Person 1 Lead
- * Milestone 5: Hardened for edge-cases and missing data
+ * EHR & FHIR Repository Integrated
  */
 @Injectable()
 export class GuardianTools {
+  constructor(private patientRepo: PatientRepository = new PatientRepository()) {}
+
   @Tool({
     name: 'analyze_baseline',
     description: 'Compares current health data with the patient\'s baseline vitals and detects significant changes in sleep, heart rate, activity, and meals.',
@@ -21,9 +23,9 @@ export class GuardianTools {
     input: { patientId?: string },
     _context: ExecutionContext
   ): Promise<GuardianDeviationAnalysis> {
-    // Safety: always fall back to demo data — never invent values
-    const baseline = DEMO_PATIENT_BASELINE;
-    const current = DEMO_PATIENT_CURRENT;
+    // Dynamic repository lookup
+    const baseline = await this.patientRepo.getBaselineVitals(input.patientId);
+    const current = await this.patientRepo.getCurrentState(input.patientId);
 
     // Guard against division by zero in edge-case datasets
     const safePct = (curr: number, base: number) =>

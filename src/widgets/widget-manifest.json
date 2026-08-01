@@ -2,11 +2,6 @@
   "version": "1.0.0",
   "widgets": [
     {
-      "name": "calculator-result",
-      "route": "calculator-result",
-      "description": "Calculator result view"
-    },
-    {
       "name": "dashboard",
       "route": "dashboard",
       "description": "Guardian AI Patient Vitals & Baseline Deviation Overview"

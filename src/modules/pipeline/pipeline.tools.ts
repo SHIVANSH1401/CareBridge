@@ -1,26 +1,18 @@
 import { ToolDecorator as Tool, Widget, z, ExecutionContext, Injectable } from '@nitrostack/core';
-import {
-  DEMO_PATIENT,
-  DEMO_PATIENT_BASELINE,
-  DEMO_PATIENT_CURRENT,
-  DEMO_PATIENT_LAB_HISTORY,
-} from '../../data/patient_dataset.js';
+import { PatientRepository } from '../../data/patient.repository.js';
 import { DETERMINISTIC_RED_FLAGS } from '../triage/triage.types.js';
+import { isKeywordTriggered } from '../triage/triage.tools.js';
 import { PipelineResult } from './pipeline.types.js';
 
 /**
  * Pipeline Tools Provider - Person 4 Lead
  * Milestone 3: Intelligence Pipeline
- *
- * Connects all independent AI modules into one callable end-to-end workflow.
- * Safety Requirements:
- * - Never invent missing patient data
- * - Never claim detected patterns prove a disease
- * - Red-flag escalation uses deterministic rules only
- * - Always explain why an urgency category was selected
+ * EHR & FHIR Repository Integrated
  */
 @Injectable()
 export class PipelineTools {
+  constructor(private patientRepo: PatientRepository = new PatientRepository()) {}
+
   @Tool({
     name: 'orchestrate_carebridge',
     description:
@@ -32,7 +24,7 @@ export class PipelineTools {
       userMessage: z
         .string()
         .describe('The patient\'s health concern in their own words, e.g. "I\'ve been feeling tired lately."'),
-      patientId: z.string().optional().describe('Patient ID. Defaults to demo patient.'),
+      patientId: z.string().optional().describe('Patient ID. Defaults to demo patient PAT-88421.'),
       additionalSymptoms: z
         .array(z.string())
         .optional()
@@ -44,13 +36,16 @@ export class PipelineTools {
     input: { userMessage: string; patientId?: string; additionalSymptoms?: string[] },
     _context: ExecutionContext
   ): Promise<PipelineResult> {
-    // ── STEP 1: Guardian AI ─ Baseline Deviation Analysis ────────────────
-    const baseline = DEMO_PATIENT_BASELINE;
-    const current = DEMO_PATIENT_CURRENT;
+    // Dynamic EHR Repository Lookup
+    const profile = await this.patientRepo.getPatientProfile(input.patientId);
+    const baseline = await this.patientRepo.getBaselineVitals(input.patientId);
+    const current = await this.patientRepo.getCurrentState(input.patientId);
+    const labHistory = await this.patientRepo.getLabHistory(input.patientId);
 
-    const sleepDiffPct = Math.round(((current.sleepHours - baseline.sleepHours) / baseline.sleepHours) * 100);
-    const hrDiffPct = Math.round(((current.restingHeartRateBpm - baseline.restingHeartRateBpm) / baseline.restingHeartRateBpm) * 100);
-    const stepsDiffPct = Math.round(((current.dailySteps - baseline.dailySteps) / baseline.dailySteps) * 100);
+    // ── STEP 1: Guardian AI ─ Baseline Deviation Analysis ────────────────
+    const sleepDiffPct = baseline.sleepHours === 0 ? 0 : Math.round(((current.sleepHours - baseline.sleepHours) / baseline.sleepHours) * 100);
+    const hrDiffPct = baseline.restingHeartRateBpm === 0 ? 0 : Math.round(((current.restingHeartRateBpm - baseline.restingHeartRateBpm) / baseline.restingHeartRateBpm) * 100);
+    const stepsDiffPct = baseline.dailySteps === 0 ? 0 : Math.round(((current.dailySteps - baseline.dailySteps) / baseline.dailySteps) * 100);
 
     const guardianSignals: string[] = [];
     if (current.sleepHours < baseline.sleepHours) guardianSignals.push(`sleep decreased (${sleepDiffPct}%)`);
@@ -72,24 +67,23 @@ export class PipelineTools {
 
     // ── STEP 2: Patient Context ───────────────────────────────────────────
     const patientSummary = {
-      name: DEMO_PATIENT.name,
-      age: DEMO_PATIENT.age,
-      gender: DEMO_PATIENT.gender,
-      primaryCondition: DEMO_PATIENT.primaryCondition,
+      name: profile.name,
+      age: profile.age,
+      gender: profile.gender,
+      primaryCondition: profile.primaryCondition,
       currentSymptoms: [...current.reportedSymptoms, ...(input.additionalSymptoms ?? [])],
     };
 
     // ── STEP 3: Health Intelligence ─ Longitudinal Lab Trend ─────────────
-    const trajectory = DEMO_PATIENT_LAB_HISTORY.map(e => `${e.month}: ${e.value} ${e.unit}`).join(' → ');
-    const latestHb = DEMO_PATIENT_LAB_HISTORY[DEMO_PATIENT_LAB_HISTORY.length - 1];
+    const trajectory = labHistory.map(e => `${e.month}: ${e.value} ${e.unit}`).join(' → ');
+    const latestHb = labHistory[labHistory.length - 1];
 
     const historicalIntelligence = {
       testName: 'Hemoglobin (Hb)',
-      trendDirection: 'declining',
-      observationSummary: `Hb longitudinal trend (Jan–Jul): ${trajectory}`,
+      trendDirection: labHistory.length > 1 && labHistory[0].value > labHistory[labHistory.length - 1].value ? 'declining' : 'stable',
+      observationSummary: `Hb longitudinal trend: ${trajectory}`,
       clinicalRelevance:
-        `Observation: A steady decline from 13.4 g/dL to ${latestHb.value} g/dL over 6 months ` +
-        `may be contextually relevant to the current report of fatigue. ` +
+        `Observation: Lab trends evaluated from FHIR repository for patient ${profile.id}. ` +
         `(Provided as clinical evidence only — no causal claim is asserted.)`,
     };
 
@@ -124,7 +118,7 @@ export class PipelineTools {
 
     for (const rule of DETERMINISTIC_RED_FLAGS) {
       for (const keyword of rule.triggerKeywords) {
-        if (allSymptomText.includes(keyword.toLowerCase())) {
+        if (isKeywordTriggered(allSymptomText, keyword)) {
           matchedRedFlags.push(`${rule.id}: "${keyword}" → ${rule.category}`);
           if (rule.category === 'Emergency') isEmergency = true;
           if (rule.category === 'Urgent') isUrgent = true;
@@ -140,7 +134,7 @@ export class PipelineTools {
     if (guardianAnalysis.deviationDetected) {
       escalationFactors.push(`Guardian AI detected ${guardianSignals.length} baseline shift(s): ${guardianSignals.join(', ')}`);
     }
-    if (latestHb.value < 12.0) {
+    if (latestHb && latestHb.value < 12.0) {
       escalationFactors.push(`Haemoglobin is below normal reference (${latestHb.value} g/dL < 12.0 g/dL)`);
     }
     if (matchedRedFlags.length > 0) {

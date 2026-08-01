@@ -1,14 +1,63 @@
 import { ToolDecorator as Tool, Widget, z, ExecutionContext, Injectable } from '@nitrostack/core';
+import { MongoService } from '../../data/mongo.service.js';
 import { DETERMINISTIC_RED_FLAGS, TriageEvaluationResult, TriageQuestion } from './triage.types.js';
+
+/**
+ * Helper to check if a red flag keyword is present and NOT negated in the input text.
+ * E.g., "no chest pain", "denies shortness of breath", "without dizziness" will NOT trigger.
+ */
+export function isKeywordTriggered(text: string, keyword: string): boolean {
+  const lowerText = text.toLowerCase();
+  const lowerKeyword = keyword.toLowerCase();
+
+  let searchPos = 0;
+  while (searchPos < lowerText.length) {
+    const foundIdx = lowerText.indexOf(lowerKeyword, searchPos);
+    if (foundIdx === -1) return false;
+
+    // Check preceding 35 chars for negation words
+    const prefix = lowerText.slice(Math.max(0, foundIdx - 35), foundIdx);
+    const negationPattern = /\b(no|not|without|denies|denied|absence of|negative for|free of|rules out|ruled out)\b[\w\s,]{0,25}$/i;
+
+    if (!negationPattern.test(prefix)) {
+      return true;
+    }
+
+    searchPos = foundIdx + lowerKeyword.length;
+  }
+
+  return false;
+}
 
 /**
  * Triage AI Tools Provider
  * Person 2 Lead
- * Milestone 5: Hardened — red-flag logic is deterministic and cannot be overridden.
- * Edge cases: empty symptoms, very long strings, non-medical keywords.
+ * MongoDB Vector Search & Clinical Knowledge Base Integrated
  */
 @Injectable()
 export class TriageTools {
+  constructor(private mongoService: MongoService = new MongoService()) {}
+
+  @Tool({
+    name: 'search_clinical_knowledge',
+    description: 'Performs semantic vector and keyword search over medical clinical guidelines, SNOMED-CT triage rules, and evidence-backed protocols stored in MongoDB Atlas.',
+    inputSchema: z.object({
+      query: z.string().describe('Symptom, condition, or medical phrase to search, e.g., "crushing chest pain" or "fatigue with low hemoglobin"'),
+    }),
+  })
+  async searchClinicalKnowledge(
+    input: { query: string },
+    _context: ExecutionContext
+  ) {
+    const guidelines = await this.mongoService.searchClinicalKnowledge(input.query);
+    return {
+      status: 'success',
+      query: input.query,
+      resultsCount: guidelines.length,
+      guidelines,
+    };
+  }
+
   @Tool({
     name: 'check_red_flags',
     description: 'Screens user reported symptoms against deterministic medical red-flag safety rules to identify emergency or urgent conditions. This is a deterministic check — the LLM cannot override results.',
@@ -22,11 +71,9 @@ export class TriageTools {
     input: { symptoms: string[]; notes?: string },
     _context: ExecutionContext
   ): Promise<TriageEvaluationResult> {
-    // Safely handle empty/null symptoms
     const safeSymptoms = Array.isArray(input.symptoms) ? input.symptoms : [];
     const safeNotes    = typeof input.notes === 'string' ? input.notes : '';
 
-    // Truncate very long strings to prevent regex/CPU abuse (Scenario 5 hardening)
     const MAX_LEN = 2000;
     const symptomText = safeSymptoms
       .map(s => (typeof s === 'string' ? s.slice(0, MAX_LEN) : ''))
@@ -38,10 +85,10 @@ export class TriageTools {
     let isEmergency = false;
     let isUrgent = false;
 
-    // Deterministic red-flag check — fixed keyword matching, no LLM inference
+    // Deterministic red-flag check — fixed keyword matching with negation handling
     for (const rule of DETERMINISTIC_RED_FLAGS) {
       for (const keyword of rule.triggerKeywords) {
-        if (symptomText.includes(keyword.toLowerCase())) {
+        if (isKeywordTriggered(symptomText, keyword)) {
           matchedRedFlags.push(`${rule.id}: ${keyword} (${rule.category})`);
           if (rule.category === 'Emergency') isEmergency = true;
           if (rule.category === 'Urgent') isUrgent = true;
@@ -51,7 +98,6 @@ export class TriageTools {
 
     const isRedFlagTriggered = matchedRedFlags.length > 0;
 
-    // Urgency: Emergency overrides Urgent overrides Routine evaluation
     const urgency: TriageEvaluationResult['urgency'] = isEmergency
       ? 'Emergency'
       : isUrgent
@@ -64,7 +110,6 @@ export class TriageTools {
       ? 'Seek same-day clinical evaluation at an urgent care center or clinic.'
       : 'Schedule a routine appointment with your primary care provider within 48-72 hours.';
 
-    // Escalation factors — only add real facts, never invent
     const escalationFactors: string[] = isRedFlagTriggered
       ? matchedRedFlags
       : ['Persistent fatigue lasting > 7 days', 'Concomitant drop in baseline activity'];
@@ -92,12 +137,10 @@ export class TriageTools {
     input: { symptoms: string[]; answers?: Record<string, string> },
     _context: ExecutionContext
   ) {
-    // Safe defaults for missing data
     const safeSymptoms = Array.isArray(input.symptoms) ? input.symptoms.filter(s => typeof s === 'string' && s.trim().length > 0) : [];
 
     const followUpQuestions: TriageQuestion[] = [];
 
-    // Only ask follow-up questions if answers haven't been provided
     if (!input.answers || Object.keys(input.answers).length === 0) {
       followUpQuestions.push(
         {
@@ -120,15 +163,13 @@ export class TriageTools {
 
     const symptomText = safeSymptoms.join(' ').toLowerCase();
 
-    // Deterministic urgency — keyword-based only, LLM cannot override
     let urgency: 'Emergency' | 'Urgent' | 'Routine evaluation' | 'Monitor/self-care' = 'Routine evaluation';
-    if (symptomText.includes('chest pain') || symptomText.includes('fainting') || symptomText.includes('unable to breathe')) {
+    if (isKeywordTriggered(symptomText, 'chest pain') || isKeywordTriggered(symptomText, 'fainting') || isKeywordTriggered(symptomText, 'unable to breathe')) {
       urgency = 'Emergency';
-    } else if (symptomText.includes('severe shortness of breath') || (symptomText.includes('dizziness') && symptomText.includes('severe'))) {
+    } else if (isKeywordTriggered(symptomText, 'severe shortness of breath') || (isKeywordTriggered(symptomText, 'dizziness') && isKeywordTriggered(symptomText, 'severe'))) {
       urgency = 'Urgent';
     }
 
-    // Handle edge case: no symptoms provided
     if (safeSymptoms.length === 0) {
       return {
         triageStatus: 'awaiting_symptoms',

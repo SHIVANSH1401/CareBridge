@@ -66,18 +66,27 @@ export default function CarebridgePipelineWidget() {
   const urgencyStyle = urgencyColors[data.finalUrgencyClassification] ?? urgencyColors['Monitor/self-care'];
 
   return (
-    <div style={{ padding: 20, fontFamily: 'system-ui, -apple-system, sans-serif', color: textPrimary, display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div
+      role="region"
+      aria-label="CAREBRIDGE AI Intelligence Pipeline Overview"
+      aria-live="polite"
+      style={{ padding: 20, fontFamily: 'system-ui, -apple-system, sans-serif', color: textPrimary, display: 'flex', flexDirection: 'column', gap: 14 }}
+    >
 
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>🧠 CAREBRIDGE AI Intelligence Pipeline</div>
+          <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>🧠 CAREBRIDGE AI Intelligence Pipeline</h2>
           <div style={{ fontSize: 13, color: muted, marginTop: 2 }}>v{data.pipelineVersion} · Full end-to-end workflow</div>
         </div>
-        <span style={{
-          padding: '6px 16px', borderRadius: 20, fontSize: 13, fontWeight: 700,
-          background: urgencyStyle.bg, color: urgencyStyle.text,
-        }}>
+        <span
+          role="status"
+          aria-label={`Urgency: ${data.finalUrgencyClassification}`}
+          style={{
+            padding: '6px 16px', borderRadius: 20, fontSize: 13, fontWeight: 700,
+            background: urgencyStyle.bg, color: urgencyStyle.text,
+          }}
+        >
           {data.finalUrgencyClassification}
         </span>
       </div>
